@@ -1,0 +1,85 @@
+{
+  "schema": "sda.loadtest/1",
+  "generated_at": "2026-12-03T20:03:43.845437+00:00",
+  "base_url": "http://127.0.0.1:8000",
+  "environment": {
+    "python": "3.14.2",
+    "platform": "Linux-6.8.0-1070-azure-x86_64-with-glibc2.39"
+  },
+  "config": {
+    "concurrency": 8,
+    "requests": 80,
+    "timeout_seconds": 120.0,
+    "randomize": false
+  },
+  "wall_seconds": 7.685,
+  "throughput_rps": 10.41,
+  "status_counts": {
+    "200": 80
+  },
+  "errors": {},
+  "latency_ms": {
+    "p50": 231.011,
+    "p95": 2980.426,
+    "p99": 3708.435,
+    "max": 3976.122
+  },
+  "per_case": {
+    "health": {
+      "count": 12,
+      "p50_ms": 145.751,
+      "p95_ms": 236.461,
+      "p99_ms": 236.461,
+      "max_ms": 236.506,
+      "mean_ms": 147.717
+    },
+    "catalog_page": {
+      "count": 12,
+      "p50_ms": 148.951,
+      "p95_ms": 214.435,
+      "p99_ms": 214.435,
+      "max_ms": 254.905,
+      "mean_ms": 155.694
+    },
+    "catalog_summary": {
+      "count": 12,
+      "p50_ms": 184.955,
+      "p95_ms": 323.435,
+      "p99_ms": 323.435,
+      "max_ms": 327.478,
+      "mean_ms": 197.755
+    },
+    "propagate_small": {
+      "count": 11,
+      "p50_ms": 137.216,
+      "p95_ms": 291.899,
+      "p99_ms": 291.899,
+      "max_ms": 420.784,
+      "mean_ms": 199.594
+    },
+    "metrics": {
+      "count": 11,
+      "p50_ms": 247.818,
+      "p95_ms": 361.318,
+      "p99_ms": 361.318,
+      "max_ms": 374.555,
+      "mean_ms": 258.009
+    },
+    "anomaly_detect": {
+      "count": 11,
+      "p50_ms": 1422.35,
+      "p95_ms": 2031.967,
+      "p99_ms": 2031.967,
+      "max_ms": 2339.99,
+      "mean_ms": 1568.135
+    },
+    "screen_small": {
+      "count": 11,
+      "p50_ms": 2812.173,
+      "p95_ms": 3708.435,
+      "p99_ms": 3708.435,
+      "max_ms": 3976.122,
+      "mean_ms": 2807.019
+    }
+  }
+}

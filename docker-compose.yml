@@ -1,0 +1,52 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    image: sda-backend:1.0.0
+    environment:
+      SDA_ENV: production
+      SDA_AIR_GAPPED: "true"
+      SDA_LOG_LEVEL: INFO
+      SDA_CORS_ORIGINS: "*"
+      SDA_CACHE_DIR: /tmp/sda-cache
+      SDA_DATABASE_PATH: /tmp/sda.db
+      SDA_AUDIT_LOG: /tmp/sda-audit.jsonl
+      SDA_API_KEY: ""
+      SDA_RATE_LIMIT_PER_MINUTE: "0"
+      SDA_MAX_OBJECTS: "500"
+      SDA_MAX_WINDOW_HOURS: "72"
+    ports:
+      - "8000:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        API_PROXY_TARGET: http://backend:8000
+    image: sda-frontend:1.0.0
+    environment:
+      API_PROXY_TARGET: http://backend:8000
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

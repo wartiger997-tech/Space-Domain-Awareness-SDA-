@@ -1,0 +1,20 @@
+{
+  "schema": "sda.tle.index/1",
+  "fetched_at": "2026-12-03T19:12:08.150506+00:00",
+  "producer": "fetch_tle_catalog.py",
+  "files": {
+    "active.tle": {
+      "objects": 15801,
+      "sha256": "a496435b4a5ab9241064a4f1a20f9af78d3ff7c030dffdb504a01ea92f076d54"
+    },
+    "debris.tle": {
+      "objects": 2683,
+      "sha256": "41e58a7cb150ad2e0a9fb957c5f1544589c564436b802b3bbabe1ac5dfa54ccb"
+    },
+    "starlink.tle": {
+      "objects": 10572,
+      "sha256": "59929b68c0c61972e584b36455656c7a9c6ae5062378789af743d0842749edb1"
+    }
+  },
+  "total_objects": 29056
+}

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sda-orbital-conjunction-analyzer"
+version = "1.0.0"
+description = "Air-gapped Space Domain Awareness and orbital conjunction screening service"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.30,<1.0",
+    "sgp4>=2.23,<3.0",
+    "numpy>=1.26,<3.0",
+    "scipy>=1.11,<2.0",
+    "reportlab>=4.0,<5.0",
+    "pydantic>=2.7,<3.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0,<9.0", "httpx>=0.27,<1.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -m 'not benchmark'"
+filterwarnings = ["ignore::DeprecationWarning"]
+markers = ["benchmark: performance smoke benchmarks (deselected by default)"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]

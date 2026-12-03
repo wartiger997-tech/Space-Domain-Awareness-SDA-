@@ -1,0 +1,67 @@
+{
+  "schema": "sda.benchmark/1",
+  "generated_at": "2026-12-03T20:01:26.669620+00:00",
+  "environment": {
+    "python": "3.14.2",
+    "platform": "Linux-6.8.0-1070-azure-x86_64-with-glibc2.39",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "sgp4": "2.27",
+    "cpu_count": 2
+  },
+  "catalogue": {
+    "objects": 18484,
+    "sources": {
+      "active": 5229,
+      "starlink": 10572,
+      "debris": 2683
+    },
+    "fetched_at": "2026-12-03T19:12:08.150506+00:00"
+  },
+  "iterations": 3,
+  "quick": false,
+  "results": {
+    "catalog_load_forced": {
+      "iterations": 3,
+      "min_ms": 405.574,
+      "median_ms": 433.029,
+      "p95_ms": 482.377,
+      "max_ms": 482.377
+    },
+    "propagate_100_objects_24h_60s": {
+      "iterations": 3,
+      "min_ms": 5.578,
+      "median_ms": 5.585,
+      "p95_ms": 7.697,
+      "max_ms": 7.697
+    },
+    "propagate_500_objects_24h_60s": {
+      "iterations": 3,
+      "min_ms": 573.376,
+      "median_ms": 678.845,
+      "p95_ms": 705.258,
+      "max_ms": 705.258
+    },
+    "anomaly_detect": {
+      "iterations": 3,
+      "min_ms": 513.292,
+      "median_ms": 527.251,
+      "p95_ms": 530.074,
+      "max_ms": 530.074
+    },
+    "conjunction_screen": {
+      "iterations": 3,
+      "min_ms": 2431.633,
+      "median_ms": 2445.548,
+      "p95_ms": 2687.038,
+      "max_ms": 2687.038
+    },
+    "render_cdm_pdf": {
+      "iterations": 3,
+      "min_ms": 5.056,
+      "median_ms": 6.768,
+      "p95_ms": 8.947,
+      "max_ms": 8.947
+    }
+  }
+}
