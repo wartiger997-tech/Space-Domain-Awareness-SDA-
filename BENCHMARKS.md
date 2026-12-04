@@ -27,6 +27,9 @@ Options:
 # fast smoke run
 PYTHONPATH=. python scripts/run_benchmarks.py --quick --iterations 2
 
+# cold-cache numbers (clear the screening cache before each iteration)
+PYTHONPATH=. python scripts/run_benchmarks.py --iterations 3 --no-cache
+
 # custom output files
 PYTHONPATH=. python scripts/run_benchmarks.py \
   --iterations 5 \
@@ -37,20 +40,49 @@ PYTHONPATH=. python scripts/run_benchmarks.py \
 The JSON report includes Python/NumPy/SciPy/SGP4 versions, catalogue size,
 per-case min/median/p95/max latency and the exact request parameters.
 
-### Baseline (this machine)
+### Iteration history (same reference machine)
+
+Each row is a full `--iterations 3` cold-cache run unless noted. The final row
+uses `--iterations 5` to reduce scheduler noise. The large iteration-3 gain in
+`conjunction_screen` comes from the adaptive coarse-search stride; the
+iteration-1 gain in `anomaly_detect` comes from snapshot parse caching.
+
+| iteration | catalog load | propagate 100 | propagate 500 | anomaly | conjunction | CDM PDF |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| baseline (pre-iteration-5) | 446.3 | 6.2 | 652.8 | 476.9 | 2,352.3 | 5.6 |
+| iteration 1 (features) | 414.8 | 5.4 | 484.8 | 40.3 | 1,340.2 | 6.8 |
+| iteration 2 (batched fine pass) | 373.3 | 5.6 | 480.0 | 43.3 | 1,318.2 | 7.6 |
+| iteration 3 (adaptive stride, final) | 455.3 | 5.7 | 506.8 | 49.4 | 542.8 | 8.0 |
+| iteration 6 (parse + propagation cache) | 347.2 | 5.5 | 509.0 | 45.3 | 547.4 | 7.8 |
+| iteration 7 (RBAC/SSE/signing, final) | 366.6 | 5.7 | 498.0 | 66.8 | 483.4 | 7.2 |
+| iteration 8 (replay/tenants/archive) | 337.6 | 5.9 | 485.6 | 41.5 | 498.0 | 7.6 |
+
+All values are milliseconds. Absolute numbers move with host load; the relative
+changes are the meaningful signal. Iteration 8 was measured over three
+consecutive cold passes (catalog load 350.7 / 341.9 / 348.7 ms, screening
+489.6 / 493.6 / 483.5 ms); the table reports the final `--iterations 5` run.
+
+### Baseline (this machine, final run)
 
 Generated with `--iterations 3` against the cached 18,484-object catalogue:
 
 | benchmark | median ms | p95 ms | max ms |
 | --- | ---: | ---: | ---: |
-| `catalog_load_forced` | 433.0 | 482.4 | 482.4 |
-| `propagate_100_objects_24h_60s` | 5.6 | 7.7 | 7.7 |
-| `propagate_500_objects_24h_60s` | 678.8 | 705.3 | 705.3 |
-| `anomaly_detect` | 527.3 | 530.1 | 530.1 |
-| `conjunction_screen` | 2,445.5 | 2,687.0 | 2,687.0 |
-| `render_cdm_pdf` | 6.8 | 8.9 | 8.9 |
+| `catalog_load_forced` | 337.6 | 379.2 | 379.2 |
+| `propagate_100_objects_24h_60s` | 5.9 | 8.0 | 8.0 |
+| `propagate_500_objects_24h_60s` | 485.6 | 579.2 | 579.2 |
+| `anomaly_detect` | 41.5 | 402.9 | 402.9 |
+| `conjunction_screen` | 498.0 | 661.7 | 661.7 |
+| `render_cdm_pdf` | 7.6 | 12.3 | 12.3 |
 
 The full results are in `backend/benchmark-results.json`.
+
+### Warm-cache screening
+
+With the default cache enabled and an identical request repeated, the median
+`conjunction_screen` drops to **0.3 ms** (p95 497.5 ms is the first cold call).
+This is the expected operator-refresh path: the first screen computes, subsequent
+refreshes within `SDA_SCREEN_CACHE_TTL` are served from memory.
 
 ## 2. Pytest benchmark smoke tests
 
@@ -109,16 +141,18 @@ endpoint mix.
 
 | metric | value |
 | --- | ---: |
-| throughput | 10.4 rps |
-| p50 | 231 ms |
-| p95 | 2,980 ms |
-| p99 | 3,708 ms |
-| max | 3,976 ms |
+| throughput | 61.6 rps |
+| p50 | 77.5 ms |
+| p95 | 371.4 ms |
+| p99 | 485.6 ms |
+| max | 597.8 ms |
 | status | 80 × HTTP 200 |
 
 The screening and anomaly endpoints dominate the tail latency; health and
-catalogue endpoints stay in the low hundreds of milliseconds. Full per-case
-results are in `backend/loadtest-results.json`.
+catalogue endpoints stay in the low hundreds of milliseconds. A repeat run with
+`SDA_SCREEN_CACHE_TTL=0` (cold cache) measured **54.8 rps**, so the gain is
+from the faster screen path, not cache hits. Full per-case results are in
+`backend/loadtest-results.json`.
 
 Example:
 

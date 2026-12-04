@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+from app.services.auth import parse_roles, parse_tenant_map
+
 PACKAGE_ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_ROOT.parent
 
@@ -57,6 +59,49 @@ class Settings:
     enable_docs: bool = field(default_factory=lambda: _env_bool("SDA_ENABLE_DOCS", True))
     request_timeout_seconds: int = field(default_factory=lambda: _env_int("SDA_REQUEST_TIMEOUT", 120))
     api_key: str = field(default_factory=lambda: os.getenv("SDA_API_KEY", "").strip())
+    api_keys: dict[str, str] = field(
+        default_factory=lambda: parse_roles(os.getenv("SDA_API_KEYS", ""))
+    )
+    signing_secret: str = field(
+        default_factory=lambda: os.getenv("SDA_SIGNING_SECRET", "").strip()
+    )
+    license: str = field(default_factory=lambda: os.getenv("SDA_LICENSE", "").strip())
+    tenant_keys: dict[str, str] = field(
+        default_factory=lambda: parse_tenant_map(os.getenv("SDA_TENANT_KEYS", ""))
+    )
+    tenant_max_objects: int = field(
+        default_factory=lambda: _env_int("SDA_TENANT_MAX_OBJECTS", 0)
+    )
+    archive_dir: Path = field(
+        default_factory=lambda: Path(os.getenv("SDA_ARCHIVE_DIR", ""))
+    )
+    archive_retention_days: int = field(
+        default_factory=lambda: _env_int("SDA_ARCHIVE_RETENTION_DAYS", 90)
+    )
+    archive_backend: str = field(
+        default_factory=lambda: os.getenv("SDA_ARCHIVE_BACKEND", "local").strip().lower()
+    )
+    archive_bucket: str = field(
+        default_factory=lambda: os.getenv("SDA_ARCHIVE_BUCKET", "").strip()
+    )
+    archive_prefix: str = field(
+        default_factory=lambda: os.getenv("SDA_ARCHIVE_PREFIX", "").strip()
+    )
+    archive_endpoint: str = field(
+        default_factory=lambda: os.getenv("SDA_ARCHIVE_ENDPOINT", "").strip()
+    )
+    archive_region: str = field(
+        default_factory=lambda: os.getenv("SDA_ARCHIVE_REGION", "us-east-1").strip()
+    )
+    archive_access_key: str = field(
+        default_factory=lambda: os.getenv("SDA_ARCHIVE_ACCESS_KEY", "").strip()
+    )
+    archive_secret_key: str = field(
+        default_factory=lambda: os.getenv("SDA_ARCHIVE_SECRET_KEY", "").strip()
+    )
+    tenant_rate_limit_per_minute: int = field(
+        default_factory=lambda: _env_int("SDA_TENANT_RATE_LIMIT_PER_MINUTE", 0)
+    )
     rate_limit_per_minute: int = field(
         default_factory=lambda: _env_int("SDA_RATE_LIMIT_PER_MINUTE", 0)
     )
@@ -68,6 +113,27 @@ class Settings:
             os.getenv("SDA_DATABASE_PATH", str(PACKAGE_ROOT.parent / ".cache" / "sda.db"))
         )
     )
+    screen_cache_ttl_seconds: int = field(
+        default_factory=lambda: _env_int("SDA_SCREEN_CACHE_TTL", 300)
+    )
+    screen_cache_size: int = field(
+        default_factory=lambda: _env_int("SDA_SCREEN_CACHE_SIZE", 32)
+    )
+    max_watchlists: int = field(
+        default_factory=lambda: _env_int("SDA_MAX_WATCHLISTS", 100)
+    )
+    coarse_search_multiplier: int = field(
+        default_factory=lambda: _env_int("SDA_COARSE_SEARCH_MULTIPLIER", 4)
+    )
+    propagation_cache_ttl_seconds: int = field(
+        default_factory=lambda: _env_int("SDA_PROPAGATION_CACHE_TTL", 300)
+    )
+    propagation_cache_size: int = field(
+        default_factory=lambda: _env_int("SDA_PROPAGATION_CACHE_SIZE", 16)
+    )
+    catalog_max_age_days: int = field(
+        default_factory=lambda: _env_int("SDA_CATALOG_MAX_AGE_DAYS", 14)
+    )
 
     @property
     def is_air_gapped(self) -> bool:
@@ -75,7 +141,7 @@ class Settings:
 
     @property
     def auth_enabled(self) -> bool:
-        return bool(self.api_key)
+        return bool(self.api_key or self.api_keys)
 
 
 @lru_cache(maxsize=1)

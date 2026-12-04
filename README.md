@@ -133,11 +133,19 @@ cd backend && PYTHONPATH=. pytest -m benchmark -s
 
 # HTTP load test against a running stack
 cd backend && PYTHONPATH=. python scripts/load_test.py   --base-url http://localhost:8000 --concurrency 8 --requests 80
+
+# soak/endurance test with SLO checks (5 minutes)
+cd backend && PYTHONPATH=. python scripts/soak_test.py  --base-url http://localhost:8000 --duration 300
+
+# CycloneDX SBOM for the backend image
+cd backend && python scripts/generate_sbom.py --output sbom.json
 ```
 
 See `BENCHMARKS.md` for methodology, baseline results and report formats.
-Operational hardening (API key, rate limits, audit log, metrics, persistence,
-restore drill) is documented in `docs/OPERATIONS.md`.
+Operational hardening (RBAC, signed exports, offline entitlements, rate limits,
+audit log, metrics, persistence, restore drill) is documented in
+`docs/OPERATIONS.md`. Kubernetes/Helm packaging and SLO alert rules live under
+`deploy/`. Commercial packaging and go-to-market analysis are in `MARKET.md`.
 
 ## API
 
@@ -145,19 +153,39 @@ restore drill) is documented in `docs/OPERATIONS.md`.
 | --- | --- | --- |
 | GET | `/api/health` | Liveness, catalogue count, air-gap mode |
 | GET | `/api/catalog/summary` | Source counts, fetch time, fingerprint |
-| GET | `/api/catalog` | Search/page catalogue (`search`, `source`, `page`, `page_size`) |
+| GET | `/api/catalog` | Search/page catalogue (`search`, `source`, `regime`, `page`, `page_size`) |
+| GET | `/api/catalog/diff` | Diff current catalogue vs a historical snapshot |
+| GET | `/api/catalog/quality` | Freshness, source mix and data-confidence report (`max_age_days`) |
 | GET | `/api/catalog/{norad_id}` | One parsed catalogue entry |
 | POST | `/api/propagate` | SGP4 ECI/ECEF/geodetic samples for up to 500 objects |
 | POST | `/api/conjunctions/screen` | KD-tree conjunction screen, TCA, miss, Pc, risk |
 | GET | `/api/conjunctions/latest` | Last in-memory screening result |
+| GET | `/api/conjunctions/summary` | Risk counts and highest-risk event |
+| GET | `/api/conjunctions/export.csv` | Operator-ready CSV of the latest screening |
 | POST | `/api/anomalies/detect` | Compare current TLEs with latest history snapshot |
 | GET | `/api/anomalies/latest` | Last anomaly result |
 | GET | `/api/summary` | Dashboard aggregate |
-| GET | `/api/reports/cdm/{id}?format=json\|pdf` | Export a CDM (JSON/PDF, archived) |
+| GET | `/api/reports/cdm/{id}?format=json\|pdf` | Export a CDM (JSON/PDF, archived, `sign=true` adds an HMAC header) |
+| GET | `/api/reports/batch` | ZIP of CDM files for a screening, with a signed `manifest.json` |
+| GET | `/api/reports/archive` | List archived report files (checksum + retention) |
+| GET | `/api/reports/archive/{name}` | Download an archived report file |
 | GET | `/api/history/screenings` | List persisted screening runs |
 | GET | `/api/history/screenings/{id}` | Fetch one persisted screening |
 | GET | `/api/history/conjunctions` | List persisted conjunctions |
-| GET | `/api/metrics` | In-process metrics and database stats |
+| GET | `/api/history/anomalies` | List persisted anomaly scans |
+| GET | `/api/history/compare` | Diff two persisted screenings (new/resolved/worsened/improved) |
+| GET/POST | `/api/watchlists` | List/create operator screening presets |
+| GET/DELETE | `/api/watchlists/{id}` | Fetch/delete one watchlist |
+| POST | `/api/watchlists/{id}/screen` | Run a screening from a watchlist |
+| GET | `/api/metrics` | In-process metrics, cache and database stats |
+| GET | `/api/metrics/prometheus` | Prometheus text exposition |
+| GET | `/api/audit` | Tail the JSONL audit log (`limit`, `event`) |
+| GET/DELETE | `/api/cache` | Inspect/clear the screening, propagation and parse caches (admin) |
+| GET | `/api/whoami` | Caller role and authentication status |
+| GET | `/api/license` | Offline entitlement status |
+| GET | `/api/status` | Operational status (catalogue age, cache, licence, archive) |
+| GET | `/api/tenants` | Tenant key and per-tenant request accounting |
+| GET | `/api/events/stream` | Server-sent events; supports `Last-Event-ID` replay |
 
 Example screening request:
 
@@ -192,8 +220,22 @@ All backend settings are environment-driven (see `.env.example`):
 | `SDA_CORS_ORIGINS` | `*` | Comma-separated CORS allowlist |
 | `SDA_DATABASE_PATH` | `backend/.cache/sda.db` | SQLite history/report store |
 | `SDA_AUDIT_LOG` | unset | JSONL audit log path (disabled if empty) |
-| `SDA_API_KEY` | unset | Optional API key for `/api/*` |
+| `SDA_API_KEY` | unset | Admin API key (backwards compatible) |
+| `SDA_API_KEYS` | unset | JSON map of API keys to roles (`viewer`/`operator`/`admin`) |
+| `SDA_SIGNING_SECRET` | unset | HMAC secret for signed CDM exports |
+| `SDA_LICENSE` | unset | Offline entitlement token (`scripts/issue_license.py`) |
+| `SDA_TENANT_KEYS` | unset | JSON map of API keys to tenant names |
+| `SDA_TENANT_MAX_OBJECTS` | `0` | Per-tenant object cap per request (0 disables) |
+| `SDA_ARCHIVE_DIR` | unset | Report archive directory (empty disables) |
+| `SDA_ARCHIVE_RETENTION_DAYS` | `90` | Archive retention window |
 | `SDA_RATE_LIMIT_PER_MINUTE` | `0` | Per-client request cap (0 disables) |
+| `SDA_SCREEN_CACHE_TTL` | `300` | Screening cache TTL in seconds (0 disables) |
+| `SDA_SCREEN_CACHE_SIZE` | `32` | Max cached screening results |
+| `SDA_COARSE_SEARCH_MULTIPLIER` | `4` | Coarse-search stride multiplier (1 = exact) |
+| `SDA_PROPAGATION_CACHE_TTL` | `300` | Parsed-ephemeris cache TTL in seconds |
+| `SDA_PROPAGATION_CACHE_SIZE` | `16` | Max cached propagation batches |
+| `SDA_CATALOG_MAX_AGE_DAYS` | `14` | Age above which `/api/catalog/quality` reports stale data |
+| `SDA_MAX_WATCHLISTS` | `100` | Max persisted watchlists |
 
 ## Method notes and limitations
 
@@ -203,7 +245,28 @@ All backend settings are environment-driven (see `.env.example`):
   system.
 - Conjunction screening is a coarse vectorised pass followed by 1 Hz
   re-propagation around each candidate. The candidate gate scales with the
-  coarse step so that high-relative-velocity approaches are not missed.
+  coarse step so that high-relative-velocity approaches are not missed. The
+  coarse pass uses an internal stride multiplier (`SDA_COARSE_SEARCH_MULTIPLIER`,
+  default 4×) to cut SGP4 work; the fine pass always runs at the requested
+  resolution, so TCA and miss distance are unaffected.
+- Identical screening requests are served from a bounded in-process TTL cache
+  (`SDA_SCREEN_CACHE_TTL`, `SDA_SCREEN_CACHE_SIZE`). The `x-screen-cache`
+  response header reports `hit` or `miss`, and `/api/cache` exposes hit rates.
+- Role-based access control is enabled by `SDA_API_KEYS` (or the legacy admin
+  `SDA_API_KEY`). `viewer` can read, `operator` can run screenings/exports and
+  `admin` can clear caches. When auth is disabled all requests are unrestricted.
+- CDM exports can be detached-signature stamped (`sign=true` with
+  `SDA_SIGNING_SECRET`); batch exports always include a signed manifest when a
+  secret is configured. `SDA_LICENSE` optionally caps objects per request.
+- `SDA_TENANT_KEYS` maps keys to tenant names for per-tenant request accounting
+  (`/api/tenants`, `sda_tenant_requests_total`) and an optional per-tenant
+  object cap. `SDA_ARCHIVE_DIR` stores every exported report with a SHA-256
+  manifest and age-based retention; `/api/status` aggregates the evidence.
+- Propagation results are memoised per (object, epoch, step, frame) batch in a
+  bounded TTL cache (`SDA_PROPAGATION_CACHE_TTL`, `SDA_PROPAGATION_CACHE_SIZE`),
+  so repeated screens and dashboard refreshes reuse ephemerides instead of
+  re-running SGP4. `/api/cache` reports hit/miss/eviction counters for the
+  screening, propagation and TLE-parse caches; `DELETE /api/cache` clears them.
 - Pc is a **simplified 2-D Gaussian hard-body approximation**. The position
   sigma and combined hard-body radius are request-configurable
   (`covariance_sigma_km`, `hard_body_radius_km`, default 1 km / 10 m). It is for

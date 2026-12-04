@@ -297,6 +297,15 @@ export default function Dashboard() {
                   <span className="text-slate-500">Probability of collision</span>
                   <span className="mono text-slate-300">{formatProbability(selected.probability_of_collision)}</span>
                 </div>
+                {selected.b_plane_components_km && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">B-plane e1 / e2</span>
+                    <span className="mono text-slate-300">
+                      {formatNumber(selected.b_plane_components_km.e1_km ?? 0, 3)} /{" "}
+                      {formatNumber(selected.b_plane_components_km.e2_km ?? 0, 3)} km
+                    </span>
+                  </div>
+                )}
                 <div className="flex gap-2 pt-2">
                   <button
                     type="button"
@@ -332,7 +341,16 @@ export default function Dashboard() {
 
       <footer className="mono mt-4 flex flex-wrap items-center justify-between gap-2 text-[9px] text-slate-600">
         <span>SDA Orbital Conjunction Analyzer · SGP4 · KD-tree screening · simplified Pc</span>
-        <span>
+        <span className="flex flex-wrap items-center gap-3">
+          <a className="hover:text-sky-400" href="/api/conjunctions/export.csv">
+            CSV EXPORT
+          </a>
+          <a className="hover:text-sky-400" href="/api/metrics/prometheus">
+            PROMETHEUS
+          </a>
+          <a className="hover:text-sky-400" href="/api/watchlists">
+            WATCHLISTS
+          </a>
           {catalogue?.fetched_at ? `TLE cache ${formatUtc(catalogue.fetched_at)}` : "TLE cache unavailable"}
         </span>
       </footer>

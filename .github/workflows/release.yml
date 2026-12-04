@@ -1,0 +1,58 @@
+name: Release Evidence
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Unit and API tests
+        run: PYTHONPATH=. pytest -q
+      - name: CycloneDX SBOM
+        run: python scripts/generate_sbom.py --output sbom.json
+      - name: Helm chart renders
+        run: |
+          cd ..
+          if command -v helm >/dev/null 2>&1; then helm template sda deploy/helm/sda >/dev/null; fi
+      - name: Start backend
+        run: |
+          PYTHONPATH=. python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1 && break; sleep 1; done
+      - name: Short soak with SLO checks
+        run: PYTHONPATH=. python scripts/soak_test.py --base-url http://127.0.0.1:8000 --duration 60 --batch-requests 20 --max-p95-ms 2000
+      - name: Release manifest
+        run: |
+          python scripts/release_manifest.py create --secret "${{ secrets.SDA_SIGNING_SECRET || 'ci-dev-secret' }}" \
+            --output release-manifest.json sbom.json requirements.txt
+          python scripts/release_manifest.py verify --secret "${{ secrets.SDA_SIGNING_SECRET || 'ci-dev-secret' }}" release-manifest.json
+      - name: Sign and verify release manifest (cosign, optional)
+        run: |
+          if command -v cosign >/dev/null 2>&1; then
+            cosign sign-blob --yes --key "${{ secrets.COSIGN_KEY }}" \
+              --output-signature release-manifest.sig release-manifest.json
+            cosign verify-blob --key "${{ secrets.COSIGN_KEY }}" \
+              --signature release-manifest.sig release-manifest.json
+          else
+            echo "cosign not available; HMAC manifest verification already ran"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-evidence
+          path: |
+            backend/sbom.json
+            backend/soak-results.json
+            backend/release-manifest.json

@@ -64,6 +64,7 @@ export default function ConjunctionTable({ conjunctions, selectedId, onSelect, o
               <th>Secondary object</th>
               <th className="text-right">Miss (km)</th>
               <th className="text-right">Rel vel (km/s)</th>
+              <th className="text-right">B-plane e1/e2 (km)</th>
               <th className="text-right">Pc</th>
               <th className="text-right">Export</th>
             </tr>
@@ -100,6 +101,14 @@ export default function ConjunctionTable({ conjunctions, selectedId, onSelect, o
                     {formatNumber(item.miss_distance_km, 3)}
                   </td>
                   <td className="text-right text-slate-400">{formatNumber(item.relative_velocity_km_s, 3)}</td>
+                  <td className="text-right text-slate-500">
+                    {item.b_plane_components_km
+                      ? `${formatNumber(item.b_plane_components_km.e1_km ?? 0, 2)} / ${formatNumber(
+                          item.b_plane_components_km.e2_km ?? 0,
+                          2,
+                        )}`
+                      : "—"}
+                  </td>
                   <td className="text-right text-slate-400">{formatProbability(item.probability_of_collision)}</td>
                   <td className="text-right">
                     <div className="flex justify-end gap-1">
@@ -130,7 +139,7 @@ export default function ConjunctionTable({ conjunctions, selectedId, onSelect, o
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-3 py-10 text-center text-slate-500">
+                <td colSpan={9} className="px-3 py-10 text-center text-slate-500">
                   No conjunction candidates in the current screening window.
                 </td>
               </tr>

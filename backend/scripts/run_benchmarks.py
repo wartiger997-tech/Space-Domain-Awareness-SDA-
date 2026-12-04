@@ -33,16 +33,26 @@ import sgp4  # noqa: E402
 
 from app.models.schemas import ConjunctionRequest  # noqa: E402
 from app.services.anomaly import AnomalyDetector  # noqa: E402
-from app.services.catalog import get_catalog  # noqa: E402
+from app.services.catalog import clear_parse_cache, get_catalog, parse_cache_stats  # noqa: E402
 from app.services.conjunction import ConjunctionScreener  # noqa: E402
+from app.services.propagator import (  # noqa: E402
+    clear_propagation_cache,
+    propagation_cache_stats,
+)
 from app.services.reports import render_pdf  # noqa: E402
 
 
-def _measure(fn: Callable[[], Any], iterations: int) -> dict[str, Any]:
+def _measure(
+    fn: Callable[[], Any],
+    iterations: int,
+    before: Callable[[], Any] | None = None,
+) -> dict[str, Any]:
     durations: list[float] = []
     result: Any = None
     for _ in range(iterations):
         gc.collect()
+        if before is not None:
+            before()
         started = time.perf_counter()
         result = fn()
         durations.append(time.perf_counter() - started)
@@ -63,6 +73,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quick", action="store_true", help="smaller objects/windows for a fast smoke run")
     parser.add_argument("--output", type=Path, default=BACKEND_ROOT / "benchmark-results.json")
     parser.add_argument("--markdown", type=Path, default=None, help="also write a Markdown table")
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="clear the screening cache before every iteration (cold-cache numbers)",
+    )
     args = parser.parse_args(argv)
 
     iterations = max(1, args.iterations)
@@ -88,28 +103,36 @@ def main(argv: list[str] | None = None) -> int:
         max_results=20 if args.quick else 100,
     )
 
-    cases: list[tuple[str, Callable[[], Any]]] = [
-        ("catalog_load_forced", lambda: catalog.load(force=True)),
+    cases: list[tuple[str, Callable[[], Any], Callable[[], Any] | None]] = [
+        ("catalog_load_forced", lambda: catalog.load(force=True), clear_parse_cache if args.no_cache else None),
         (
             "propagate_100_objects_24h_60s",
             lambda: __import__("app.services.propagator", fromlist=["propagate_entries"]).propagate_entries(
                 primary_entries[:100], datetime.now(timezone.utc), 24.0, 60.0, "ECI"
             ),
+            None,
         ),
         (
             "propagate_500_objects_24h_60s",
             lambda: __import__("app.services.propagator", fromlist=["propagate_entries"]).propagate_entries(
                 secondary_entries, datetime.now(timezone.utc), 24.0, 60.0, "ECEF"
             ),
+            None,
         ),
-        ("anomaly_detect", lambda: detector.detect(snapshot.entries)),
-        ("conjunction_screen", lambda: screener.screen(screening_request)),
+        ("anomaly_detect", lambda: detector.detect(snapshot.entries), None),
+        (
+            "conjunction_screen",
+            lambda: screener.screen(screening_request),
+            (lambda: (screener.clear_cache(), clear_propagation_cache(), clear_parse_cache()))
+            if args.no_cache
+            else None,
+        ),
     ]
 
     results: dict[str, Any] = {}
     conjunctions = None
-    for name, fn in cases:
-        measured = _measure(fn, iterations)
+    for name, fn, before in cases:
+        measured = _measure(fn, iterations, before)
         if name == "conjunction_screen":
             conjunctions = measured["result"]
         results[name] = {key: value for key, value in measured.items() if key != "result"}
@@ -138,6 +161,9 @@ def main(argv: list[str] | None = None) -> int:
         },
         "iterations": iterations,
         "quick": args.quick,
+        "screen_cache": screener.cache.stats(),
+        "propagation_cache": propagation_cache_stats(),
+        "parse_cache": parse_cache_stats(),
         "results": results,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

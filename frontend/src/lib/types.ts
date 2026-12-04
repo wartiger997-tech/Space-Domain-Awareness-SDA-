@@ -61,6 +61,9 @@ export interface Conjunction {
   screening_window_hours: number;
   covariance_sigma_km: number;
   hard_body_radius_km: number;
+  relative_position_ecef_km?: number[];
+  relative_velocity_ecef_km_s?: number[];
+  b_plane_components_km?: Record<string, number>;
 }
 
 export interface ConjunctionResponse {

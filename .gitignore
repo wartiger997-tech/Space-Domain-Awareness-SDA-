@@ -17,3 +17,11 @@ frontend/tsconfig.tsbuildinfo
 
 # local iteration notes (not committed)
 ITERATIONS.md
+
+# generated release/evidence artifacts
+backend/sbom.json
+backend/soak-results.json
+backend/release-manifest.json
+backend/CDM-*
+backend/manifest.jsonl
+backend/*-cdm-batch.zip

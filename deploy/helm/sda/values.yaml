@@ -1,0 +1,77 @@
+# Default values for the SDA appliance.
+# The chart is designed for air-gapped clusters: no external image pulls at
+# runtime, a writable history volume and optional API-key auth.
+
+replicaCount: 2
+
+image:
+  repository: sda/backend
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8000
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 4Gi
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+persistence:
+  enabled: true
+  size: 20Gi
+  storageClass: ""
+
+config:
+  environment: production
+  airGapped: "true"
+  logLevel: INFO
+  # JSON object mapping API keys to roles: viewer | operator | admin.
+  apiKeys: ""
+  # Set to enable detached HMAC signatures on CDM exports.
+  signingSecret: ""
+  # Offline entitlement token produced by scripts/issue_license.py.
+  license: ""
+  # JSON map of API keys to tenant names (per-tenant accounting).
+  tenantKeys: ""
+  tenantMaxObjects: "0"
+  # Writable report archive (inside the data volume) and retention.
+  archiveDir: /data/archive
+  archiveRetentionDays: "90"
+  # Archive backend: local | s3
+  archiveBackend: local
+  archiveBucket: ""
+  archivePrefix: ""
+  archiveEndpoint: ""
+  archiveRegion: us-east-1
+  archiveAccessKey: ""
+  archiveSecretKey: ""
+  tenantRateLimitPerMinute: "0"
+  rateLimitPerMinute: "0"
+  screenCacheTTL: "300"
+  propagationCacheTTL: "300"
+  catalogMaxAgeDays: "14"
+
+ingress:
+  enabled: false
+  className: ""
+  host: sda.example.internal
+  tlsSecret: ""
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

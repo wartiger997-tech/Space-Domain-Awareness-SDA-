@@ -1,0 +1,40 @@
+# Recording rules for SLO burn-rate alerting.
+# Evaluate with Prometheus (rule_files) alongside slo-rules.yml.
+
+groups:
+  - name: sda-slo-recording
+    interval: 30s
+    rules:
+      - record: sda:request_rate5m
+        expr: sum(rate(sda_requests_total[5m]))
+      - record: sda:error_rate5m
+        expr: |
+          sum(rate(sda_server_errors_total[5m]))
+          / clamp_min(sum(rate(sda_requests_total[5m])), 1e-9)
+      - record: sda:request_rate1h
+        expr: sum(rate(sda_requests_total[1h]))
+      - record: sda:error_rate1h
+        expr: |
+          sum(rate(sda_server_errors_total[1h]))
+          / clamp_min(sum(rate(sda_requests_total[1h])), 1e-9)
+      - record: sda:slo_error_budget_burn_rate1h
+        expr: sda:error_rate1h / 0.01
+      - record: sda:slo_error_budget_burn_rate5m
+        expr: sda:error_rate5m / 0.01
+
+  - name: sda-slo-burn-alerts
+    rules:
+      - alert: SDAFastBurnRate
+        expr: sda:slo_error_budget_burn_rate1h > 14.4 and sda:slo_error_budget_burn_rate5m > 14.4
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Fast error-budget burn (1h and 5m)"
+      - alert: SDASlowBurnRate
+        expr: sda:slo_error_budget_burn_rate1h > 6
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Slow error-budget burn (1h)"

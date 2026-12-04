@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 RiskLevel = Literal["green", "amber", "red"]
 SourceGroup = Literal["active", "starlink", "debris", "history", "unknown"]
+OrbitRegime = Literal["LEO", "MEO", "GEO", "HEO", "unknown"]
 Frame = Literal["ECI", "ECEF", "GEODETIC"]
 
 
@@ -33,6 +34,7 @@ class CatalogEntry(ORMModel):
     apogee_km: float
     perigee_km: float
     period_minutes: float
+    orbit_regime: OrbitRegime = "unknown"
 
 
 class CatalogPage(BaseModel):
@@ -47,6 +49,7 @@ class CatalogSummary(BaseModel):
     sources: dict[str, int]
     fetched_at: datetime | None = None
     index: dict[str, Any] = Field(default_factory=dict)
+    regimes: dict[str, int] = Field(default_factory=dict)
 
 
 class PropagateRequest(BaseModel):
@@ -123,6 +126,11 @@ class Conjunction(BaseModel):
     screening_window_hours: float
     covariance_sigma_km: float
     hard_body_radius_km: float
+    # Geometry added in iteration 5.  Defaults keep reports persisted by older
+    # versions loadable.
+    relative_position_ecef_km: list[float] = Field(default_factory=list)
+    relative_velocity_ecef_km_s: list[float] = Field(default_factory=list)
+    b_plane_components_km: dict[str, float] = Field(default_factory=dict)
 
 
 class ConjunctionResponse(BaseModel):
@@ -151,6 +159,52 @@ class AnomalyResponse(BaseModel):
     generated_at: datetime
     compared_objects: int
     anomalies: list[Anomaly]
+
+
+class AnomalyRequest(BaseModel):
+    """Optional operator-tunable detection thresholds.
+
+    An empty body preserves the conservative defaults used by the dashboard.
+    """
+
+    snapshot: datetime | None = None
+    inclination_threshold_deg: float = Field(0.05, gt=0, le=10)
+    sma_threshold_km: float = Field(1.0, gt=0, le=1000)
+    raan_threshold_deg: float = Field(0.5, gt=0, le=180)
+    mean_motion_threshold_percent: float = Field(0.05, gt=0, le=100)
+    max_gap_hours: float = Field(12.0, gt=0, le=720)
+
+
+class WatchlistCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    primary_ids: list[int] = Field(..., min_length=1, max_length=50)
+    secondary_ids: list[int] = Field(default_factory=list, max_length=500)
+    secondary_group: SourceGroup | None = None
+    duration_hours: float = Field(24.0, gt=0, le=72)
+    coarse_step_seconds: float = Field(60.0, gt=0, le=600)
+    fine_step_seconds: float = Field(1.0, gt=0, le=30)
+    miss_threshold_km: float = Field(5.0, gt=0, le=100)
+    max_results: int = Field(100, ge=1, le=500)
+
+    @field_validator("primary_ids")
+    @classmethod
+    def unique_primary(cls, value: list[int]) -> list[int]:
+        if len(value) != len(set(value)):
+            raise ValueError("primary_ids must be unique")
+        return value
+
+
+class Watchlist(WatchlistCreate):
+    id: int
+    created_at: datetime
+
+
+class WatchlistSummary(BaseModel):
+    id: int
+    name: str
+    primary_count: int
+    secondary_count: int
+    created_at: datetime
 
 
 class CDMReport(BaseModel):

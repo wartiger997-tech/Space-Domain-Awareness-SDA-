@@ -44,10 +44,25 @@ CREATE TABLE IF NOT EXISTS reports (
     created_at TEXT NOT NULL,
     PRIMARY KEY (conjunction_id, format)
 );
+CREATE TABLE IF NOT EXISTS watchlists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    primary_ids_json TEXT NOT NULL,
+    secondary_ids_json TEXT NOT NULL,
+    secondary_group TEXT,
+    duration_hours REAL NOT NULL,
+    coarse_step_seconds REAL NOT NULL,
+    fine_step_seconds REAL NOT NULL,
+    miss_threshold_km REAL NOT NULL,
+    max_results INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_conjunctions_screening
     ON conjunctions(screening_id);
 CREATE INDEX IF NOT EXISTS idx_screenings_created
     ON screenings(created_at);
+CREATE INDEX IF NOT EXISTS idx_watchlists_created
+    ON watchlists(created_at);
 """
 
 
@@ -210,11 +225,102 @@ class Database:
             return {"enabled": False}
         with self._lock:
             counts = {}
-            for table in ("screenings", "conjunctions", "anomalies", "reports"):
+            for table in ("screenings", "conjunctions", "anomalies", "reports", "watchlists"):
                 counts[table] = int(
                     self._conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
                 )
         return {"enabled": True, "path": str(self.path), "counts": counts}
+
+    # ------------------------------------------------------------------
+    # Watchlists (operator-managed screening presets)
+    # ------------------------------------------------------------------
+    def save_watchlist(self, payload: dict[str, Any]) -> int | None:
+        if self._conn is None:
+            return None
+        with self._lock:
+            cursor = self._conn.execute(
+                "INSERT INTO watchlists(name, primary_ids_json, secondary_ids_json, "
+                "secondary_group, duration_hours, coarse_step_seconds, fine_step_seconds, "
+                "miss_threshold_km, max_results, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    payload["name"],
+                    json.dumps(payload["primary_ids"]),
+                    json.dumps(payload.get("secondary_ids", [])),
+                    payload.get("secondary_group"),
+                    payload.get("duration_hours", 24.0),
+                    payload.get("coarse_step_seconds", 60.0),
+                    payload.get("fine_step_seconds", 1.0),
+                    payload.get("miss_threshold_km", 5.0),
+                    payload.get("max_results", 100),
+                    _now(),
+                ),
+            )
+            self._conn.commit()
+            return int(cursor.lastrowid or 0)
+
+    def list_watchlists(self, limit: int = 100) -> list[dict[str, Any]]:
+        if self._conn is None:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM watchlists ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [self._watchlist_row(row) for row in rows]
+
+    def get_watchlist(self, watchlist_id: int) -> dict[str, Any] | None:
+        if self._conn is None:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM watchlists WHERE id = ?", (watchlist_id,)
+            ).fetchone()
+        return self._watchlist_row(row) if row is not None else None
+
+    def delete_watchlist(self, watchlist_id: int) -> bool:
+        if self._conn is None:
+            return False
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM watchlists WHERE id = ?", (watchlist_id,)
+            )
+            self._conn.commit()
+            return cursor.rowcount > 0
+
+    def count_watchlists(self) -> int:
+        if self._conn is None:
+            return 0
+        with self._lock:
+            return int(
+                self._conn.execute("SELECT COUNT(*) FROM watchlists").fetchone()[0]
+            )
+
+    @staticmethod
+    def _watchlist_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "primary_ids": json.loads(row["primary_ids_json"]),
+            "secondary_ids": json.loads(row["secondary_ids_json"]),
+            "secondary_group": row["secondary_group"],
+            "duration_hours": row["duration_hours"],
+            "coarse_step_seconds": row["coarse_step_seconds"],
+            "fine_step_seconds": row["fine_step_seconds"],
+            "miss_threshold_km": row["miss_threshold_km"],
+            "max_results": row["max_results"],
+            "created_at": row["created_at"],
+        }
+
+    def list_anomalies(self, limit: int = 20) -> list[dict[str, Any]]:
+        if self._conn is None:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, generated_at, compared_objects, created_at FROM anomalies "
+                "ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
 
 def load_conjunctions(db: Database, ids: Sequence[int]) -> list[Conjunction]:

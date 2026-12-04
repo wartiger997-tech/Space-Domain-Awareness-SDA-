@@ -6,6 +6,8 @@ The implementation is vectorised with :class:`sgp4.api.SatrecArray` so that a
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -14,13 +16,40 @@ from typing import Iterable, Sequence
 import numpy as np
 from sgp4.api import Satrec, SatrecArray
 
+from app.config import get_settings
 from app.models.schemas import CatalogEntry, Frame
+from app.services.cache import TTLCache
 
 MU_EARTH = 398600.4418
 R_EARTH = 6378.137
 F_EARTH = 1.0 / 298.257223563
 E2_EARTH = F_EARTH * (2.0 - F_EARTH)
 OMEGA_EARTH = 7.2921150e-5  # rad / s
+
+# Repeated propagation of the same objects/window is common (dashboards,
+# watchlists, consecutive screens).  Cache only large batches; small fine-pass
+# groups are cheaper to recompute than to key and look up.
+_CACHE_MIN_ENTRIES = 20
+_propagation_cache: TTLCache[tuple, PropagationResult] | None = None
+
+
+def _get_propagation_cache() -> TTLCache[tuple, PropagationResult]:
+    global _propagation_cache
+    if _propagation_cache is None:
+        settings = get_settings()
+        _propagation_cache = TTLCache[tuple, PropagationResult](
+            max_size=settings.propagation_cache_size,
+            ttl_seconds=settings.propagation_cache_ttl_seconds,
+        )
+    return _propagation_cache
+
+
+def clear_propagation_cache() -> None:
+    _get_propagation_cache().clear()
+
+
+def propagation_cache_stats() -> dict:
+    return _get_propagation_cache().stats()
 
 
 @dataclass
@@ -82,6 +111,33 @@ def _to_ecef(teme_r: np.ndarray, teme_v: np.ndarray, jd: float) -> tuple[np.ndar
     return r_ecef, v_ecef
 
 
+def _to_ecef_array(
+    teme_r: np.ndarray, teme_v: np.ndarray, jd: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorised ECEF rotation for a whole time grid.
+
+    ``teme_r`` / ``teme_v`` are ``(nt, nsat, 3)`` and ``jd`` is ``(nt,)``.
+    This replaces a Python loop over thousands of epochs and is the main
+    reason a 500-object, 24-hour propagation stays sub-second.
+    """
+    theta = np.radians(gmst_deg(jd))
+    c = np.cos(theta)[:, None]
+    s = np.sin(theta)[:, None]
+    x, y, z = teme_r[..., 0], teme_r[..., 1], teme_r[..., 2]
+    r_ecef = np.stack([c * x + s * y, -s * x + c * y, z], axis=-1)
+    vx, vy, vz = teme_v[..., 0], teme_v[..., 1], teme_v[..., 2]
+    # v_ecef = R * v_teme - omega x r_ecef, with omega = (0, 0, w).
+    v_ecef = np.stack(
+        [
+            c * vx + s * vy + OMEGA_EARTH * r_ecef[..., 1],
+            -s * vx + c * vy - OMEGA_EARTH * r_ecef[..., 0],
+            vz,
+        ],
+        axis=-1,
+    )
+    return r_ecef, v_ecef
+
+
 def _to_geodetic(ecef: np.ndarray) -> np.ndarray:
     x, y, z = ecef[..., 0], ecef[..., 1], ecef[..., 2]
     lon = np.arctan2(y, x)
@@ -121,6 +177,23 @@ def propagate_entries(
 ) -> PropagationResult:
     if not entries:
         raise ValueError("at least one catalogue entry is required")
+    cache = _get_propagation_cache()
+    cache_key: tuple | None = None
+    if len(entries) >= _CACHE_MIN_ENTRIES:
+        digest = hashlib.sha1(
+            "|".join(f"{e.line1}{e.line2}" for e in entries).encode()
+        ).hexdigest()
+        cache_key = (
+            len(entries),
+            digest,
+            start.isoformat(),
+            float(duration_hours),
+            float(step_seconds),
+            frame,
+        )
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
     times = time_grid(start, duration_hours, step_seconds)
     sats, ids, names = _build_satrecs(entries)
     if not sats:
@@ -142,20 +215,19 @@ def propagate_entries(
     r_teme = np.where(valid[..., None], r_teme, np.nan)
     v_teme = np.where(valid[..., None], v_teme, np.nan)
 
-    positions = r_teme.copy()
-    velocities = v_teme.copy()
+    positions = r_teme
+    velocities = v_teme
     geodetic = np.full((len(times), len(sats), 3), np.nan)
     if frame in {"ECEF", "GEODETIC"}:
-        for i in range(len(times)):
-            r_ecef, v_ecef = _to_ecef(r_teme[i], v_teme[i], jd[i])
-            positions[i] = r_ecef
-            velocities[i] = v_ecef
-            if frame == "GEODETIC":
-                geodetic[i] = _to_geodetic(r_ecef)
-    elif frame == "GEODETIC":
-        geodetic = _to_geodetic(r_teme)
+        positions, velocities = _to_ecef_array(r_teme, v_teme, jd)
+        if frame == "GEODETIC":
+            geodetic = _to_geodetic(positions)
+    else:
+        # Callers may mutate the returned arrays; copy only in the ECI path.
+        positions = r_teme.copy()
+        velocities = v_teme.copy()
 
-    return PropagationResult(
+    result = PropagationResult(
         start=start,
         end=times[-1],
         step_seconds=step_seconds,
@@ -167,6 +239,39 @@ def propagate_entries(
         velocities=velocities,
         geodetic=geodetic,
     )
+    if cache_key is not None:
+        cache.set(cache_key, result)
+    return result
+
+
+def propagate_group(
+    primary: CatalogEntry,
+    secondaries: Sequence[CatalogEntry],
+    center: datetime,
+    half_window_seconds: float = 120.0,
+    step_seconds: float = 1.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Propagate one primary against many secondaries in a single SGP4 call.
+
+    Returns ``(times, positions, velocities)`` with shapes ``(nt,)`` and
+    ``(nt, 1 + len(secondaries), 3)``.  Grouping candidates that share a coarse
+    epoch removes most of the per-candidate SatrecArray setup cost.
+    """
+    if not secondaries:
+        raise ValueError("at least one secondary is required")
+    times = time_grid(
+        center - timedelta(seconds=half_window_seconds),
+        2.0 * half_window_seconds / 3600.0,
+        step_seconds,
+    )
+    result = propagate_entries(
+        [primary, *secondaries],
+        times[0],
+        2.0 * half_window_seconds / 3600.0,
+        step_seconds,
+        "ECEF",
+    )
+    return times, result.positions, result.velocities
 
 
 def propagate_pair(
@@ -175,10 +280,11 @@ def propagate_pair(
     center: datetime,
     half_window_seconds: float = 120.0,
     step_seconds: float = 1.0,
-) -> tuple[datetime, float, float, np.ndarray, np.ndarray]:
+) -> tuple[datetime, float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Fine-grained propagation for one candidate pair.
 
-    Returns ``(tca, miss_km, relative_speed_km_s, primary_ecef, secondary_ecef)``.
+    Returns ``(tca, miss_km, relative_speed_km_s, primary_ecef,
+    secondary_ecef, primary_velocity_ecef, secondary_velocity_ecef)``.
     """
     times = time_grid(
         center - timedelta(seconds=half_window_seconds),
@@ -192,7 +298,15 @@ def propagate_pair(
     dist = np.linalg.norm(delta, axis=1)
     idx = int(np.argmin(dist))
     rel_v = result.velocities[idx, 0, :] - result.velocities[idx, 1, :]
-    return times[idx], float(dist[idx]), float(np.linalg.norm(rel_v)), p[idx], s[idx]
+    return (
+        times[idx],
+        float(dist[idx]),
+        float(np.linalg.norm(rel_v)),
+        p[idx],
+        s[idx],
+        result.velocities[idx, 0, :],
+        result.velocities[idx, 1, :],
+    )
 
 
 def orbital_elements(entry: CatalogEntry) -> dict[str, float]:

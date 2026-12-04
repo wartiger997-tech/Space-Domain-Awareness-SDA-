@@ -1,0 +1,129 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sda.fullname" . }}
+  labels:
+    {{- include "sda.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "sda.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sda.selectorLabels" . | nindent 8 }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: backend
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: SDA_ENV
+              value: {{ .Values.config.environment | quote }}
+            - name: SDA_AIR_GAPPED
+              value: {{ .Values.config.airGapped | quote }}
+            - name: SDA_LOG_LEVEL
+              value: {{ .Values.config.logLevel | quote }}
+            - name: SDA_API_KEYS
+              value: {{ .Values.config.apiKeys | quote }}
+            - name: SDA_SIGNING_SECRET
+              value: {{ .Values.config.signingSecret | quote }}
+            - name: SDA_LICENSE
+              value: {{ .Values.config.license | quote }}
+            - name: SDA_TENANT_KEYS
+              value: {{ .Values.config.tenantKeys | quote }}
+            - name: SDA_TENANT_MAX_OBJECTS
+              value: {{ .Values.config.tenantMaxObjects | quote }}
+            - name: SDA_ARCHIVE_DIR
+              value: {{ .Values.config.archiveDir | quote }}
+            - name: SDA_ARCHIVE_RETENTION_DAYS
+              value: {{ .Values.config.archiveRetentionDays | quote }}
+            - name: SDA_ARCHIVE_BACKEND
+              value: {{ .Values.config.archiveBackend | quote }}
+            - name: SDA_ARCHIVE_BUCKET
+              value: {{ .Values.config.archiveBucket | quote }}
+            - name: SDA_ARCHIVE_PREFIX
+              value: {{ .Values.config.archivePrefix | quote }}
+            - name: SDA_ARCHIVE_ENDPOINT
+              value: {{ .Values.config.archiveEndpoint | quote }}
+            - name: SDA_ARCHIVE_REGION
+              value: {{ .Values.config.archiveRegion | quote }}
+            - name: SDA_ARCHIVE_ACCESS_KEY
+              value: {{ .Values.config.archiveAccessKey | quote }}
+            - name: SDA_ARCHIVE_SECRET_KEY
+              value: {{ .Values.config.archiveSecretKey | quote }}
+            - name: SDA_TENANT_RATE_LIMIT_PER_MINUTE
+              value: {{ .Values.config.tenantRateLimitPerMinute | quote }}
+            - name: SDA_RATE_LIMIT_PER_MINUTE
+              value: {{ .Values.config.rateLimitPerMinute | quote }}
+            - name: SDA_SCREEN_CACHE_TTL
+              value: {{ .Values.config.screenCacheTTL | quote }}
+            - name: SDA_PROPAGATION_CACHE_TTL
+              value: {{ .Values.config.propagationCacheTTL | quote }}
+            - name: SDA_CATALOG_MAX_AGE_DAYS
+              value: {{ .Values.config.catalogMaxAgeDays | quote }}
+            - name: SDA_DATABASE_PATH
+              value: /data/sda.db
+            - name: SDA_CACHE_DIR
+              value: /cache
+            - name: SDA_DATA_DIR
+              value: /data/tle
+            - name: SDA_HISTORY_DIR
+              value: /data/tle/history
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: cache
+              mountPath: /cache
+      volumes:
+        {{- if .Values.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "sda.fullname" . }}-data
+        {{- else }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+        - name: cache
+          emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

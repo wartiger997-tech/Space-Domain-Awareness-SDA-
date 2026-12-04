@@ -11,6 +11,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
+from reportlab.graphics.shapes import Circle, Drawing, Line, String
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
@@ -57,6 +58,18 @@ def build_cdm(conjunction: Conjunction, generated_at: datetime | None = None) ->
             "method": "simplified 2-D Gaussian hard-body approximation",
             "sigma_km": conjunction.covariance_sigma_km,
             "hard_body_radius_km": conjunction.hard_body_radius_km,
+        },
+        "relative_position_ecef_km": {
+            "value": conjunction.relative_position_ecef_km,
+            "units": "km",
+        },
+        "relative_velocity_ecef_km_s": {
+            "value": conjunction.relative_velocity_ecef_km_s,
+            "units": "km/s",
+        },
+        "b_plane": {
+            "components_km": conjunction.b_plane_components_km,
+            "description": "Miss vector projected normal to the relative velocity",
         },
         "risk": {
             "level": conjunction.risk_level,
@@ -126,6 +139,35 @@ def _style_sheet() -> dict[str, ParagraphStyle]:
             leading=11,
         ),
     }
+
+
+def _b_plane_drawing(conjunction: Conjunction) -> Drawing:
+    """Small B-plane sketch: hard body at the origin, miss vector as a point."""
+    width, height = 150 * mm, 55 * mm
+    drawing = Drawing(width, height)
+    drawing.add(
+        String(width / 2.0, height - 10, "B-plane encounter geometry (km)",
+               fontName="Helvetica-Bold", fontSize=8, fillColor=RISK_COLORS.get(conjunction.risk_level, colors.grey))
+    )
+    cx, cy = width / 2.0, height / 2.0 - 4
+    components = conjunction.b_plane_components_km or {}
+    e1 = float(components.get("e1_km", conjunction.miss_distance_km))
+    e2 = float(components.get("e2_km", 0.0))
+    span = max(abs(e1), abs(e2), conjunction.hard_body_radius_km * 1000.0, 1.0)
+    scale = (min(width, height) * 0.35) / span
+    # Hard-body circle (radius exaggerated to remain visible).
+    body_r = max(2.0, conjunction.hard_body_radius_km * 1000.0 * scale)
+    drawing.add(Circle(cx, cy, body_r, fillColor=colors.HexColor("#ef4444"), strokeColor=None))
+    drawing.add(Line(cx - 6, cy, cx + 6, cy, strokeColor=colors.HexColor("#64748b"), strokeWidth=0.5))
+    drawing.add(Line(cx, cy - 6, cx, cy + 6, strokeColor=colors.HexColor("#64748b"), strokeWidth=0.5))
+    px, py = cx + e1 * scale, cy + e2 * scale
+    drawing.add(Line(cx, cy, px, py, strokeColor=colors.HexColor("#38bdf8"), strokeWidth=1.0))
+    drawing.add(Circle(px, py, 2.5, fillColor=colors.HexColor("#38bdf8"), strokeColor=None))
+    drawing.add(
+        String(px + 4, py + 3, f"miss {conjunction.miss_distance_km:.3f} km",
+               fontName="Helvetica", fontSize=6.5, fillColor=colors.HexColor("#e2e8f0"))
+    )
+    return drawing
 
 
 def render_pdf(conjunction: Conjunction) -> bytes:
@@ -210,6 +252,33 @@ def render_pdf(conjunction: Conjunction) -> bytes:
         )
     )
     story.extend([obj_table, Spacer(1, 8)])
+
+    story.append(Paragraph("Encounter geometry", styles["h2"]))
+    geometry = [
+        ["Relative position (km)", " / ".join(f"{v:.3f}" for v in conjunction.relative_position_ecef_km) or "n/a"],
+        ["Relative velocity (km/s)", " / ".join(f"{v:.3f}" for v in conjunction.relative_velocity_ecef_km_s) or "n/a"],
+        ["B-plane e1 / e2 (km)",
+         f"{conjunction.b_plane_components_km.get('e1_km', float('nan')):.3f} / "
+         f"{conjunction.b_plane_components_km.get('e2_km', float('nan')):.3f}"],
+    ]
+    geometry_table = Table(geometry, colWidths=[62 * mm, 110 * mm])
+    geometry_table.setStyle(
+        TableStyle(
+            [
+                ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+                ("FONTNAME", (1, 0), (1, -1), "Helvetica"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#334155")),
+                ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#1e293b")),
+                ("TEXTCOLOR", (0, 0), (0, -1), colors.HexColor("#cbd5e1")),
+                ("BACKGROUND", (1, 0), (1, -1), colors.HexColor("#0f172a")),
+                ("TEXTCOLOR", (1, 0), (1, -1), colors.HexColor("#e2e8f0")),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ]
+        )
+    )
+    story.extend([geometry_table, Spacer(1, 6), _b_plane_drawing(conjunction), Spacer(1, 8)])
 
     story.append(Paragraph("Method & caveats", styles["h2"]))
     story.append(

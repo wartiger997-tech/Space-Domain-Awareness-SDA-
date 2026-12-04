@@ -24,6 +24,7 @@ class Metrics:
         self._errors = 0
         self._events: dict[str, int] = defaultdict(int)
         self._latencies: dict[str, list[float]] = defaultdict(list)
+        self._tenants: dict[str, int] = defaultdict(int)
 
     def observe(self, path: str, elapsed_ms: float, status: int) -> None:
         with self._lock:
@@ -38,6 +39,10 @@ class Metrics:
     def increment(self, event: str, amount: int = 1) -> None:
         with self._lock:
             self._events[event] += amount
+
+    def observe_tenant(self, tenant: str, amount: int = 1) -> None:
+        with self._lock:
+            self._tenants[tenant] += amount
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -58,6 +63,7 @@ class Metrics:
                 "requests": self._requests,
                 "server_errors": self._errors,
                 "events": dict(self._events),
+                "tenants": dict(self._tenants),
                 "routes": routes,
             }
 
